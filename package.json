@@ -1,0 +1,31 @@
+{
+  "name": "palm-christmas",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "postinstall": "node scripts/copy-mediapipe.mjs",
+    "dev": "vite --host --port 47321 --strictPort",
+    "dev:https": "vite --host --port 47321 --strictPort --mode https",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host --port 47321 --strictPort",
+    "test": "node --experimental-strip-types src/gestures/test.ts"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "typescript": "~5.8.3",
+    "vite": "^7.1.0"
+  },
+  "dependencies": {
+    "@mediapipe/hands": "^0.4.1675469240",
+    "@mediapipe/tasks-vision": "^1.2.3",
+    "@tensorflow-models/hand-pose-detection": "^2.0.1",
+    "@tensorflow/tfjs-backend-cpu": "^4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
+    "@tensorflow/tfjs-backend-webgl": "^4.22.0",
+    "@tensorflow/tfjs-converter": "^4.22.0",
+    "@tensorflow/tfjs-core": "^4.22.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "three": "^0.187.0"
+  }
+}

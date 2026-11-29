@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#07101c" />
+    <title>圣诞快乐</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <svg class="sprite-defs" aria-hidden="true">
+      <symbol id="ornate-frame" viewBox="0 0 100 100">
+        <rect x="7" y="9" width="86" height="84" rx="2.5" fill="none" stroke="#8d5c16" stroke-width="1.15" />
+        <rect x="10" y="12" width="80" height="78" rx="1.6" fill="none" stroke="#f8e7b4" stroke-width="2.15" />
+        <rect x="14.2" y="16.2" width="71.6" height="69.6" fill="none" stroke="#fff8e4" stroke-width="0.55" />
+        <g fill="#f8e7b0" stroke="#7c5214" stroke-width="0.4">
+          <circle cx="10" cy="12" r="3.15" />
+          <circle cx="90" cy="12" r="3.15" />
+          <circle cx="10" cy="90" r="3.15" />
+          <circle cx="90" cy="90" r="3.15" />
+        </g>
+        <g fill="#fffdf6">
+          <circle cx="10" cy="12" r="1.05" />
+          <circle cx="90" cy="12" r="1.05" />
+          <circle cx="10" cy="90" r="1.05" />
+          <circle cx="90" cy="90" r="1.05" />
+        </g>
+        <g fill="#e23b4a" stroke="#f8e7b4" stroke-width="0.35">
+          <circle cx="50" cy="12" r="1.45" />
+          <circle cx="50" cy="90" r="1.45" />
+          <circle cx="10" cy="51" r="1.45" />
+          <circle cx="90" cy="51" r="1.45" />
+        </g>
+        <path d="M43 7.2c3.2-5 7.2-4.2 5.4.4-2.2 1.2-4.6 1.1-5.4-.4z" fill="#d01232" />
+        <path d="M57 7.2c-3.2-5-7.2-4.2-5.4.4 2.2 1.2 4.6 1.1 5.4-.4z" fill="#e23b4a" />
+        <circle cx="50" cy="7.4" r="1.7" fill="#f0c14d" stroke="#fff6d2" stroke-width="0.3" />
+        <path fill="#f6e2a8" d="M3.2 20.5 4.6 23.2 7.4 23.5 5.3 25.4 5.9 28.2 3.2 26.8 0.5 28.2 1.1 25.4-1 23.5 1.8 23.2z" />
+        <path fill="#f6e2a8" d="M96.5 74.2 97.6 76.4 99.9 76.6 98.1 78.2 98.6 80.4 96.5 79.2 94.4 80.4 94.9 78.2 93.1 76.6 95.4 76.4z" />
+      </symbol>
+    </svg>
+
+    <div id="stage"></div>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <header>
+      <p class="kicker">Merry Christmas</p>
+      <h1>圣诞快乐</h1>
+      <p id="status" class="status" aria-live="polite">掌心点亮一棵礼物树</p>
+    </header>
+
+    <section id="welcome">
+      <div class="sheet">
+        <h2>握在手心的圣诞星河</h2>
+        <p>
+          握拳，礼物收回成一棵静止的树。张掌，它们顺着旋涡一直转。捏合，方框里揭晓一张正方形照片；没上传的话，就变出一份包装好的礼物。
+        </p>
+        <div class="sheet-actions">
+          <button id="start-btn" class="primary" type="button">直接开始</button>
+          <button id="pick-btn" type="button">选择照片</button>
+        </div>
+        <p id="insecure" class="warn" hidden>
+          这个地址不是安全连接，浏览器不会打开摄像头。请用 https 地址打开这一页。
+        </p>
+        <p class="fine">
+          使用的照片只运行在本地，关闭网页即清空，摄像头只识别手势，不会上传任何内容。
+        </p>
+      </div>
+    </section>
+
+    <footer id="hud" hidden>
+      <p id="pinch-mode" class="badge">捏合时：礼物盒</p>
+      <div class="gestures" aria-hidden="true">
+        <span>握拳成树</span>
+        <span>张掌旋涡</span>
+        <span>捏合揭晓</span>
+      </div>
+      <div class="actions">
+        <button id="replace-btn" type="button">上传照片</button>
+        <button id="clear-btn" type="button" hidden>改回礼物</button>
+        <button id="preview-btn" type="button" aria-pressed="false">镜头预览</button>
+      </div>
+    </footer>
+
+    <video id="cam" playsinline webkit-playsinline muted autoplay></video>
+
+    <div id="reveal" aria-hidden="true">
+      <div class="reveal-scrim"></div>
+      <div class="ornate reveal-card">
+        <svg class="frame-svg" viewBox="0 0 100 100"><use href="#ornate-frame" /></svg>
+        <div class="window">
+          <img id="reveal-photo" alt="你确认的正方形照片" hidden />
+          <div id="reveal-gift">
+            <svg class="gift" viewBox="0 0 300 300" aria-hidden="true">
+              <defs>
+                <linearGradient id="boxGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#ff4b6a" />
+                  <stop offset="0.48" stop-color="#c10f32" />
+                  <stop offset="1" stop-color="#7d0c24" />
+                </linearGradient>
+                <linearGradient id="lidGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#ff738c" />
+                  <stop offset="1" stop-color="#a10e2c" />
+                </linearGradient>
+                <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#fff6d4" />
+                  <stop offset="0.45" stop-color="#f0c14d" />
+                  <stop offset="1" stop-color="#a87520" />
+                </linearGradient>
+                <pattern id="giftDots" width="22" height="22" patternUnits="userSpaceOnUse">
+                  <circle cx="4" cy="4" r="1.5" fill="rgba(255,226,160,0.35)" />
+                </pattern>
+                <radialGradient id="giftBg" cx="50%" cy="38%" r="70%">
+                  <stop offset="0" stop-color="#3a1420" />
+                  <stop offset="1" stop-color="#12060a" />
+                </radialGradient>
+              </defs>
+              <rect class="gift-bg" width="300" height="300" fill="url(#giftBg)" />
+              <g class="gift-bg" fill="#fff6d0" opacity="0.85">
+                <circle cx="46" cy="58" r="1.4" />
+                <circle cx="250" cy="70" r="1.6" />
+                <circle cx="70" cy="250" r="1.2" />
+                <circle cx="236" cy="236" r="1.3" />
+              </g>
+              <g transform="translate(0 6)">
+                <rect x="54" y="132" width="192" height="118" rx="10" fill="url(#boxGrad)" />
+                <rect x="54" y="132" width="192" height="118" rx="10" fill="url(#giftDots)" />
+                <rect x="44" y="114" width="212" height="30" rx="7" fill="url(#lidGrad)" />
+                <rect x="136" y="114" width="28" height="136" fill="url(#goldGrad)" />
+                <rect x="54" y="176" width="192" height="22" fill="url(#goldGrad)" />
+                <path d="M78 128c18-28 36-28 48-8 10-22 34-24 52-4" fill="none" stroke="#1f8a45" stroke-width="4" stroke-linecap="round" />
+                <circle cx="126" cy="122" r="5" fill="#e23b4a" />
+                <path d="M150 112 C118 78 62 92 86 124 C62 148 118 150 150 122" fill="url(#goldGrad)" />
+                <path d="M150 112 C182 78 238 92 214 124 C238 148 182 150 150 122" fill="url(#goldGrad)" />
+                <path d="M108 104 C124 92 140 98 148 112" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="3" stroke-linecap="round" />
+                <path d="M192 104 C176 92 160 98 152 112" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="3" stroke-linecap="round" />
+                <circle cx="150" cy="116" r="15" fill="url(#goldGrad)" stroke="#fff6d4" stroke-width="2" />
+                <path d="M132 118c-6 26-4 48 2 70" fill="none" stroke="url(#goldGrad)" stroke-width="10" stroke-linecap="round" />
+                <path d="M168 118c8 24 6 46-2 68" fill="none" stroke="url(#goldGrad)" stroke-width="10" stroke-linecap="round" />
+                <g transform="translate(196 214) rotate(-8)">
+                  <rect width="68" height="38" rx="5" fill="#fff8ea" stroke="#e6c27a" />
+                  <text x="34" y="24" text-anchor="middle" font-size="14" fill="#7a1d2a" font-family="Ma Shan Zheng, serif">送给你</text>
+                </g>
+              </g>
+            </svg>
+            <div class="sheen"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="cropper" hidden>
+      <div class="sheet crop-sheet">
+        <h2>裁成正方形</h2>
+        <p>拖动调整构图，滑杆可以缩放。方框里看到的，就是捏合时出现的画面。确认之前不会使用这张照片。</p>
+        <div class="ornate crop-frame">
+          <svg class="frame-svg" viewBox="0 0 100 100"><use href="#ornate-frame" /></svg>
+          <div class="window"><canvas id="crop-canvas"></canvas></div>
+        </div>
+        <label class="zoom">
+          缩放
+          <input id="zoom" type="range" min="1" max="3" step="0.01" value="1" />
+        </label>
+        <div class="sheet-actions">
+          <button id="crop-confirm" class="primary" type="button">确认使用</button>
+          <button id="crop-rechoose" type="button">重新选择</button>
+          <button id="crop-cancel" type="button">取消</button>
+        </div>
+        <p class="fine">使用的照片只运行在本地，关闭网页即清空，摄像头只识别手势，不会上传任何内容。</p>
+      </div>
+    </div>
+
+    <input id="file" type="file" accept="image/*" hidden />
+    <div id="toast" hidden role="status"></div>
+    <div id="debug" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,330 @@
+import './style.css';
+import { createScene } from './scene/createScene.ts';
+import { createHands } from './hands.ts';
+import { SquareCrop, readImageFile } from './photo.ts';
+import { createGiftFlight } from './giftFlight.ts';
+import type { PoseId } from './gestures/types.ts';
+
+const stage = byId<HTMLElement>('stage');
+const welcome = byId<HTMLElement>('welcome');
+const hud = byId<HTMLElement>('hud');
+const statusEl = byId<HTMLElement>('status');
+const startBtn = byId<HTMLButtonElement>('start-btn');
+const pickBtn = byId<HTMLButtonElement>('pick-btn');
+const replaceBtn = byId<HTMLButtonElement>('replace-btn');
+const clearBtn = byId<HTMLButtonElement>('clear-btn');
+const previewBtn = byId<HTMLButtonElement>('preview-btn');
+const fileInput = byId<HTMLInputElement>('file');
+const cam = byId<HTMLVideoElement>('cam');
+const reveal = byId<HTMLElement>('reveal');
+const revealPhoto = byId<HTMLImageElement>('reveal-photo');
+const revealGift = byId<HTMLElement>('reveal-gift');
+const cropper = byId<HTMLElement>('cropper');
+const cropCanvas = byId<HTMLCanvasElement>('crop-canvas');
+const zoom = byId<HTMLInputElement>('zoom');
+const cropConfirm = byId<HTMLButtonElement>('crop-confirm');
+const cropRechoose = byId<HTMLButtonElement>('crop-rechoose');
+const cropCancel = byId<HTMLButtonElement>('crop-cancel');
+const toastEl = byId<HTMLElement>('toast');
+const debugEl = byId<HTMLElement>('debug');
+const pinchMode = byId<HTMLElement>('pinch-mode');
+const insecure = byId<HTMLElement>('insecure');
+
+const scene = createScene(stage);
+const flight = createGiftFlight(reveal, reveal.querySelector<HTMLElement>('.reveal-card')!);
+let landTimer = 0;
+const hands = createHands();
+const debug = new URLSearchParams(location.search).has('debug');
+if (debug) debugEl.hidden = false;
+if (!window.isSecureContext) insecure.hidden = false;
+
+let experienceStarted = false;
+let cameraOn = false;
+let hasPhoto = false;
+let shown: PoseId | null = null;
+let source: 'cam' | 'key' = 'key';
+let crop: SquareCrop | null = null;
+let toastTimer = 0;
+let dragging = false;
+let lastX = 0;
+let lastY = 0;
+
+hands.onProgress((text) => {
+  if (cameraOn && experienceStarted && !hands.info().ready) setStatus(text);
+});
+
+// Start downloading the model while the welcome screen is up.
+void hands.load().catch((error: unknown) => {
+  toast(error instanceof Error ? error.message : '手势模型没加载成功', true);
+});
+
+startBtn.addEventListener('click', () => {
+  void startExperience();
+});
+pickBtn.addEventListener('click', () => fileInput.click());
+replaceBtn.addEventListener('click', () => fileInput.click());
+clearBtn.addEventListener('click', () => {
+  clearPhoto();
+});
+previewBtn.addEventListener('click', () => {
+  const on = !cam.classList.contains('on');
+  cam.classList.toggle('on', on);
+  previewBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  previewBtn.textContent = on ? '关闭预览' : '镜头预览';
+});
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!file) return;
+  void openFile(file);
+});
+cropConfirm.addEventListener('click', () => confirmCrop());
+cropCancel.addEventListener('click', () => closeCropper(false));
+cropRechoose.addEventListener('click', () => fileInput.click());
+zoom.addEventListener('input', () => crop?.setZoom(Number(zoom.value)));
+cropCanvas.addEventListener('pointerdown', (event) => {
+  dragging = true;
+  lastX = event.clientX;
+  lastY = event.clientY;
+  cropCanvas.setPointerCapture(event.pointerId);
+});
+cropCanvas.addEventListener('pointermove', (event) => {
+  if (!dragging || !crop) return;
+  crop.panBy(event.clientX - lastX, event.clientY - lastY);
+  lastX = event.clientX;
+  lastY = event.clientY;
+});
+cropCanvas.addEventListener('pointerup', () => {
+  dragging = false;
+});
+cropCanvas.addEventListener('pointercancel', () => {
+  dragging = false;
+});
+cropCanvas.addEventListener(
+  'wheel',
+  (event) => {
+    if (!crop) return;
+    event.preventDefault();
+    const next = crop.zoom + (event.deltaY < 0 ? 0.08 : -0.08);
+    zoom.value = next.toFixed(2);
+    crop.setZoom(next);
+  },
+  { passive: false },
+);
+
+window.addEventListener('keydown', (event) => {
+  if (event.repeat || modalOpen() || isTyping(event.target)) return;
+  const key = event.key.toLowerCase();
+  if (key === 'f') applyPose('fist', 'key');
+  if (key === 'o') applyPose('open', 'key');
+  if (key === 'p') applyPose('pinch', 'key');
+});
+window.addEventListener('keyup', (event) => {
+  if (event.key.toLowerCase() !== 'p' || source !== 'key' || shown !== 'pinch') return;
+  applyPose(scene.getMode() === 'vortex' ? 'open' : 'fist', 'key');
+});
+window.addEventListener('resize', () => scene.resize(window.innerWidth, window.innerHeight));
+
+const demo = new URLSearchParams(location.search).get('demo');
+if (demo === 'vortex' || demo === 'tree' || demo === 'pinch' || demo === 'photo') {
+  welcome.hidden = true;
+  hud.hidden = false;
+  experienceStarted = true;
+  if (demo === 'photo') {
+    void sampleImage().then((image) => {
+      const snap = new SquareCrop(image, cropCanvas).confirm();
+      usePhoto(snap);
+      applyPose('pinch', 'key');
+    });
+  } else if (demo === 'vortex') applyPose('open', 'key');
+  else if (demo === 'pinch') applyPose('pinch', 'key');
+  else applyPose('fist', 'key');
+} else if (demo === 'crop') {
+  void sampleImage().then((image) => openCropper(image));
+}
+
+let last = performance.now();
+requestAnimationFrame(function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (cameraOn && experienceStarted && !modalOpen()) {
+    const snap = hands.detect(now);
+    if (debug) {
+      const scores = snap.scores;
+      const info = hands.info();
+      debugEl.textContent = `pose ${snap.pose ?? '—'} present ${snap.present}\nopen ${num(scores.open)} fist ${num(scores.fist)} pinch ${num(scores.pinch)}\n${info.backend ?? '—'} warm ${Math.round(info.warmMs)}ms infer ${Math.round(info.inferMs)}ms`;
+    }
+    if (snap.present) applyPose(snap.pose, 'cam');
+    else if (source === 'cam') applyPose(null, 'cam');
+  }
+  scene.tick(dt);
+  requestAnimationFrame(frame);
+});
+
+async function startExperience() {
+  if (experienceStarted && cameraOn) return;
+  experienceStarted = true;
+  welcome.hidden = true;
+  hud.hidden = false;
+  startBtn.disabled = true;
+  setStatus('正在准备手势识别…');
+  try {
+    await hands.start(cam, {
+      onCameraReady() {
+        cameraOn = true;
+        // Preview stays off by default (phones too); the 镜头预览 button turns it on.
+        setStatus(hands.info().progress);
+      },
+    });
+    setStatus('把右手伸到镜头前');
+  } catch (error) {
+    if (cameraOn) {
+      setStatus('镜头已打开，但手势识别还没准备好，请刷新后再试');
+    } else {
+      setStatus('镜头未开启');
+    }
+    toast(error instanceof Error ? error.message : '打不开摄像头', true);
+  }
+}
+
+async function openFile(file: File) {
+  try {
+    openCropper(await readImageFile(file));
+  } catch (error) {
+    toast(error instanceof Error ? error.message : '读取图片失败');
+  }
+}
+
+function openCropper(image: HTMLImageElement) {
+  crop = new SquareCrop(image, cropCanvas);
+  zoom.value = '1';
+  cropConfirm.textContent = experienceStarted ? '确认使用' : '确认并开始';
+  welcome.hidden = true;
+  cropper.hidden = false;
+}
+
+function confirmCrop() {
+  if (!crop) return;
+  const snap = crop.confirm();
+  const begin = !experienceStarted;
+  usePhoto(snap);
+  closeCropper(true);
+  if (begin) void startExperience();
+}
+
+function closeCropper(confirmed: boolean) {
+  crop = null;
+  cropper.hidden = true;
+  if (!confirmed && !experienceStarted) welcome.hidden = false;
+}
+
+function usePhoto(canvas: HTMLCanvasElement) {
+  revealPhoto.src = canvas.toDataURL('image/jpeg', 0.92);
+  hasPhoto = true;
+  revealPhoto.hidden = shown !== 'pinch';
+  revealGift.hidden = shown !== 'pinch' || hasPhoto;
+  replaceBtn.textContent = '更换照片';
+  clearBtn.hidden = false;
+  pinchMode.textContent = '捏合时：你的照片';
+}
+
+function clearPhoto() {
+  revealPhoto.removeAttribute('src');
+  hasPhoto = false;
+  revealPhoto.hidden = true;
+  revealGift.hidden = shown !== 'pinch';
+  replaceBtn.textContent = '上传照片';
+  clearBtn.hidden = true;
+  pinchMode.textContent = '捏合时：礼物盒';
+}
+
+function applyPose(pose: PoseId | null, from: 'cam' | 'key') {
+  source = from;
+  if (pose === shown && pose !== null) return;
+  shown = pose;
+  if (pose === 'pinch') {
+    const photo = hasPhoto;
+    revealPhoto.hidden = !photo;
+    revealGift.hidden = photo;
+    window.clearTimeout(landTimer);
+    reveal.classList.add('show');
+    reveal.setAttribute('aria-hidden', 'false');
+    // Lift a real gift out of the tree and fly the card from there.
+    flight.launch(scene.liftGift());
+    setStatus(photo ? '捏合 · 你的照片' : '捏合 · 一份礼物');
+    return;
+  }
+  const wasShown = reveal.classList.contains('show');
+  flight.cancel();
+  reveal.classList.remove('show');
+  reveal.setAttribute('aria-hidden', 'true');
+  if (wasShown) {
+    window.clearTimeout(landTimer);
+    // Put the gift back once the card has faded out.
+    landTimer = window.setTimeout(() => scene.landGift(), 360);
+  }
+  if (pose === 'open') {
+    scene.setMode('vortex');
+    setStatus('张掌 · 星河散开');
+  } else if (pose === 'fist') {
+    scene.setMode('tree');
+    setStatus('握拳 · 圣诞树');
+  } else if (experienceStarted) {
+    setStatus(cameraOn ? '把右手伸到镜头前' : '镜头未开启');
+  }
+}
+
+function modalOpen() {
+  return !cropper.hidden;
+}
+
+function setStatus(text: string) {
+  statusEl.textContent = text;
+}
+
+function toast(message: string, sticky = false) {
+  toastEl.hidden = false;
+  toastEl.textContent = message;
+  window.clearTimeout(toastTimer);
+  if (!sticky) toastTimer = window.setTimeout(() => {
+    toastEl.hidden = true;
+  }, 4600);
+}
+
+function isTyping(target: EventTarget | null) {
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+}
+
+function num(value: number | undefined) {
+  return value === undefined ? '—' : value.toFixed(2);
+}
+
+function byId<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`缺少 #${id}`);
+  return node as T;
+}
+
+async function sampleImage() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1600;
+  canvas.height = 900;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法生成预览');
+  const gradient = ctx.createLinearGradient(0, 0, 1600, 900);
+  gradient.addColorStop(0, '#143a6b');
+  gradient.addColorStop(1, '#f0c14d');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 1600, 900);
+  ctx.fillStyle = '#fff8ea';
+  ctx.font = '140px serif';
+  ctx.fillText('平安夜', 160, 520);
+  ctx.beginPath();
+  ctx.arc(1180, 280, 120, 0, Math.PI * 2);
+  ctx.fillStyle = '#e23b4a';
+  ctx.fill();
+  const image = new Image();
+  image.src = canvas.toDataURL('image/jpeg', 0.9);
+  await image.decode();
+  return image;
+}
