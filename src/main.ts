@@ -27,7 +27,9 @@ const cropRechoose = byId<HTMLButtonElement>('crop-rechoose');
 const cropCancel = byId<HTMLButtonElement>('crop-cancel');
 const toastEl = byId<HTMLElement>('toast');
 const debugEl = byId<HTMLElement>('debug');
-const pinchMode = byId<HTMLElement>('pinch-mode');
+const hudPanel = byId<HTMLElement>('hud-panel');
+const hudToggle = byId<HTMLButtonElement>('hud-toggle');
+const hudToggleText = byId<HTMLElement>('hud-toggle-text');
 const insecure = byId<HTMLElement>('insecure');
 
 const scene = createScene(stage);
@@ -49,6 +51,15 @@ let dragging = false;
 let lastX = 0;
 let lastY = 0;
 
+const HUD_COLLAPSED_KEY = 'palm-christmas-hud-collapsed';
+// The export peaks near -3 dB, so a linear gain around a third stays under the scene.
+const BGM_VOLUME = 0.35;
+const bgm = new Audio(`${import.meta.env.BASE_URL}bgm.mp3`);
+bgm.loop = true;
+bgm.preload = 'auto';
+bgm.volume = BGM_VOLUME;
+let bgmStarted = false;
+
 hands.onProgress((text) => {
   if (cameraOn && experienceStarted && !hands.info().ready) setStatus(text);
 });
@@ -60,6 +71,15 @@ void hands.load().catch((error: unknown) => {
 
 startBtn.addEventListener('click', () => {
   void startExperience();
+});
+hudToggle.addEventListener('click', () => {
+  setHudCollapsed(hudToggle.getAttribute('aria-expanded') === 'true');
+});
+setHudCollapsed(readHudCollapsed());
+document.addEventListener('visibilitychange', () => {
+  if (!bgmStarted) return;
+  if (document.hidden) bgm.pause();
+  else void bgm.play().catch(() => {});
 });
 pickBtn.addEventListener('click', () => fileInput.click());
 replaceBtn.addEventListener('click', () => fileInput.click());
@@ -170,6 +190,7 @@ requestAnimationFrame(function frame(now: number) {
 });
 
 async function startExperience() {
+  enableBgm();
   if (experienceStarted && cameraOn) return;
   experienceStarted = true;
   welcome.hidden = true;
@@ -233,7 +254,6 @@ function usePhoto(canvas: HTMLCanvasElement) {
   revealGift.hidden = shown !== 'pinch' || hasPhoto;
   replaceBtn.textContent = '更换照片';
   clearBtn.hidden = false;
-  pinchMode.textContent = '捏合时：你的照片';
 }
 
 function clearPhoto() {
@@ -243,7 +263,6 @@ function clearPhoto() {
   revealGift.hidden = shown !== 'pinch';
   replaceBtn.textContent = '上传照片';
   clearBtn.hidden = true;
-  pinchMode.textContent = '捏合时：礼物盒';
 }
 
 function applyPose(pose: PoseId | null, from: 'cam' | 'key') {
@@ -288,6 +307,37 @@ function modalOpen() {
 
 function setStatus(text: string) {
   statusEl.textContent = text;
+}
+
+function readHudCollapsed() {
+  try {
+    return localStorage.getItem(HUD_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setHudCollapsed(collapsed: boolean) {
+  hud.classList.toggle('is-collapsed', collapsed);
+  hudPanel.hidden = collapsed;
+  hudToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  hudToggle.setAttribute('aria-label', collapsed ? '展开操作栏' : '收起操作栏');
+  hudToggleText.textContent = collapsed ? '展开' : '收起';
+  try {
+    localStorage.setItem(HUD_COLLAPSED_KEY, collapsed ? '1' : '0');
+  } catch {
+    // Storage can be blocked; the button still works until the page reloads.
+  }
+}
+
+function enableBgm() {
+  // Call play() inside the tap that entered the experience. Do not await it.
+  void bgm.play().then(() => {
+    bgmStarted = true;
+    if (document.hidden) bgm.pause();
+  }).catch(() => {
+    // Playback can still be blocked. Camera and gesture startup do not wait on it.
+  });
 }
 
 function toast(message: string, sticky = false) {
