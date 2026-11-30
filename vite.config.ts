@@ -10,6 +10,11 @@ export default defineConfig(({ mode }) => ({
       '@mediapipe/hands': fileURLToPath(new URL('./src/mediapipe-hands-stub.ts', import.meta.url)),
     },
   },
+  worker: {
+    // The hand tracker dynamically imports its compute backend, so the worker
+    // has to be an ES module. `new Worker(..., { type: 'module' })` matches.
+    format: 'es',
+  },
   server: {
     host: true,
     port: 47321,

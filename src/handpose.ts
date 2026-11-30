@@ -3,12 +3,12 @@
  * Camera frames stay in the browser; only the static model files are downloaded.
  */
 import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-backend-webgl';
 import {
   SupportedModels,
   createDetector,
   type HandDetector,
 } from '@tensorflow-models/hand-pose-detection';
+import { fitHandFrame } from './handLimit.ts';
 
 export type Landmark = { x: number; y: number; z: number };
 export type DetectedHand = {
@@ -44,9 +44,9 @@ function timeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T
   return Promise.race([
     promise,
     new Promise<never>((_, reject) => {
-      timer = window.setTimeout(() => reject(new StageError(message)), ms);
+      timer = globalThis.setTimeout(() => reject(new StageError(message)), ms);
     }),
-  ]).finally(() => window.clearTimeout(timer));
+  ]).finally(() => globalThis.clearTimeout(timer));
 }
 
 function mb(bytes: number) {
@@ -65,7 +65,7 @@ async function prefetch(onProgress: (p: LoadProgress) => void) {
   let lastTick = performance.now();
   let failed: Error | null = null;
   const controller = new AbortController();
-  const watchdog = window.setInterval(() => {
+  const watchdog = globalThis.setInterval(() => {
     if (performance.now() - lastTick > STALL_MS) {
       failed = new StageError(
         `下载太慢：${Math.round(STALL_MS / 1000)} 秒没收到数据（已下载 ${mb(report())}/${mb(MODEL_BYTES)} MB），请换个网络或稍后刷新`,
@@ -96,7 +96,7 @@ async function prefetch(onProgress: (p: LoadProgress) => void) {
     if (error instanceof StageError) throw error;
     throw new StageError('模型下载中断，请检查网络后刷新');
   } finally {
-    window.clearInterval(watchdog);
+    globalThis.clearInterval(watchdog);
   }
 
   async function fetchOne(file: (typeof FILES)[number], url: string) {
@@ -146,32 +146,71 @@ function memoryHandler(files: Map<string, ArrayBuffer>, path: string) {
   return Object.assign(handler, { indexOf: () => -1 });
 }
 
+function makeCanvas(width: number, height: number) {
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  }
+  return new OffscreenCanvas(width, height);
+}
+
+type Drawable = HTMLCanvasElement | OffscreenCanvas;
+
+function canvas2d(canvas: Drawable, willReadFrequently: boolean) {
+  return canvas.getContext('2d', { willReadFrequently }) as
+    | CanvasRenderingContext2D
+    | OffscreenCanvasRenderingContext2D
+    | null;
+}
+
 async function useBackend(name: 'webgl' | 'wasm' | 'cpu') {
   if (name === 'wasm') {
+    const inWorker = typeof document === 'undefined';
+    // Module workers have no importScripts. tfjs-backend-wasm treats that as Node
+    // and tries to read the .wasm file from disk. A stub selects the browser loader;
+    // the binary itself is fetched by URL below.
+    const scope = globalThis as { importScripts?: () => void };
+    if (inWorker && typeof scope.importScripts !== 'function') {
+      scope.importScripts = () => {
+        throw new Error('importScripts is not available in this worker');
+      };
+    }
     const wasm = await import('@tensorflow/tfjs-backend-wasm');
-    wasm.setWasmPaths({
-      'tfjs-backend-wasm.wasm': `${BASE}/wasm/tfjs-backend-wasm.wasm`,
-      'tfjs-backend-wasm-simd.wasm': `${BASE}/wasm/tfjs-backend-wasm-simd.wasm`,
-      'tfjs-backend-wasm-threaded-simd.wasm': `${BASE}/wasm/tfjs-backend-wasm-simd.wasm`,
-    });
+    wasm.setWasmPaths(
+      {
+        'tfjs-backend-wasm.wasm': `${BASE}/wasm/tfjs-backend-wasm.wasm`,
+        'tfjs-backend-wasm-simd.wasm': `${BASE}/wasm/tfjs-backend-wasm-simd.wasm`,
+        'tfjs-backend-wasm-threaded-simd.wasm': `${BASE}/wasm/tfjs-backend-wasm-simd.wasm`,
+      },
+      // In a worker, fetch the binary. The page keeps the loader that already works.
+      inWorker,
+    );
   }
+  if (name === 'webgl') await import('@tensorflow/tfjs-backend-webgl');
   if (name === 'cpu') await import('@tensorflow/tfjs-backend-cpu');
   const ok = await tf.setBackend(name);
   if (!ok) throw new StageError(`${name} 后端不可用`);
   await tf.ready();
 }
 
-export async function loadHandpose(onProgress: (p: LoadProgress) => void) {
+export async function loadHandpose(
+  onProgress: (p: LoadProgress) => void,
+  options?: { backend?: string | null },
+) {
   const files = await prefetch(onProgress);
   const errors: string[] = [];
-  const warmCanvas = document.createElement('canvas');
-  warmCanvas.width = 256;
-  warmCanvas.height = 256;
-  warmCanvas.getContext('2d')?.fillRect(0, 0, 256, 256);
+  const warmCanvas = makeCanvas(256, 256);
+  canvas2d(warmCanvas, true)?.fillRect(0, 0, 256, 256);
 
   // WASM (SIMD) first: tiny, no shader compilation, and it leaves the GPU to the
   // three.js scene. WebGL is the fallback for browsers without WebAssembly.
-  const forced = new URLSearchParams(location.search).get('backend');
+  // A worker must be told the page's ?backend= flag; its own location is the script URL.
+  const forced =
+    options !== undefined
+      ? options.backend ?? null
+      : new URLSearchParams(globalThis.location?.search ?? '').get('backend');
   const order = (['wasm', 'webgl', 'cpu'] as const).filter((name) => !forced || forced === name);
   for (const backend of order) {
     let detector: HandDetector | null = null;
@@ -192,7 +231,11 @@ export async function loadHandpose(onProgress: (p: LoadProgress) => void) {
       );
       onProgress({ stage: 'init', backend, step: '预热' });
       const started = performance.now();
-      await timeout(detector.estimateHands(warmCanvas, { staticImageMode: true }), 45000, `${backend} 预热超时`);
+      await timeout(
+        detector.estimateHands(warmCanvas as HTMLCanvasElement, { staticImageMode: true }),
+        45000,
+        `${backend} 预热超时`,
+      );
       const warmMs = performance.now() - started;
       return makeTracker(detector, backend, warmMs);
     } catch (error) {
@@ -203,41 +246,51 @@ export async function loadHandpose(onProgress: (p: LoadProgress) => void) {
   throw new StageError(`设备上的识别引擎都没启动成功（${errors.join('；')}）`);
 }
 
-const MAX_SIDE = 640;
-
 function makeTracker(detector: HandDetector, backend: string, warmMs: number) {
   let inferMs = 0;
-  // The detector reads element.width/height (0 on a <video> without attributes),
-  // so feed it a small canvas copy. This also keeps the GPU upload cheap on phones.
-  const frame = document.createElement('canvas');
-  const ctx = frame.getContext('2d', { willReadFrequently: backend !== 'webgl' });
+  // Copy into a small canvas when the source is larger than the model needs.
+  // A frame that is already that size is passed through so we don't copy twice.
+  const frame = makeCanvas(2, 2);
+  const ctx = canvas2d(frame, backend !== 'webgl');
+
+  async function detect(source: CanvasImageSource, srcW: number, srcH: number): Promise<DetectedHand[]> {
+    if (!srcW || !srcH) return [];
+    const { width: w, height: h } = fitHandFrame(srcW, srcH);
+    let input: CanvasImageSource = source;
+    if (w !== srcW || h !== srcH) {
+      if (!ctx) return [];
+      if (frame.width !== w || frame.height !== h) {
+        frame.width = w;
+        frame.height = h;
+      }
+      ctx.drawImage(source, 0, 0, w, h);
+      input = frame;
+    }
+    const started = performance.now();
+    const hands = await detector.estimateHands(input as HTMLCanvasElement, {
+      flipHorizontal: false,
+      staticImageMode: false,
+    });
+    inferMs = inferMs ? inferMs * 0.8 + (performance.now() - started) * 0.2 : performance.now() - started;
+    return hands.map((hand) => ({
+      landmarks: hand.keypoints.map((p) => ({ x: p.x / w, y: p.y / h, z: p.z ?? 0 })),
+      world: hand.keypoints3D?.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
+      handedness: hand.handedness,
+      score: hand.score,
+    }));
+  }
+
   return {
     backend,
     warmMs,
     get inferMs() {
       return inferMs;
     },
-    async estimate(video: HTMLVideoElement): Promise<DetectedHand[]> {
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      if (!vw || !vh || !ctx) return [];
-      const scale = Math.min(1, MAX_SIDE / Math.max(vw, vh));
-      const w = Math.round(vw * scale);
-      const h = Math.round(vh * scale);
-      if (frame.width !== w || frame.height !== h) {
-        frame.width = w;
-        frame.height = h;
-      }
-      ctx.drawImage(video, 0, 0, w, h);
-      const started = performance.now();
-      const hands = await detector.estimateHands(frame, { flipHorizontal: false, staticImageMode: false });
-      inferMs = inferMs ? inferMs * 0.8 + (performance.now() - started) * 0.2 : performance.now() - started;
-      return hands.map((hand) => ({
-        landmarks: hand.keypoints.map((p) => ({ x: p.x / w, y: p.y / h, z: p.z ?? 0 })),
-        world: hand.keypoints3D?.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
-        handedness: hand.handedness,
-        score: hand.score,
-      }));
+    estimate(video: HTMLVideoElement) {
+      return detect(video, video.videoWidth, video.videoHeight);
+    },
+    estimateCanvas(canvas: Drawable) {
+      return detect(canvas, canvas.width, canvas.height);
     },
   };
 }
