@@ -9,7 +9,7 @@
     "dev:https": "vite --host --port 47321 --strictPort --mode https",
     "build": "tsc && vite build",
     "preview": "vite preview --host --port 47321 --strictPort",
-    "test": "node --experimental-strip-types src/gestures/test.ts"
+    "test": "node --experimental-strip-types src/gestures/test.ts && node --experimental-strip-types src/runtime.test.ts"
   },
   "devDependencies": {
     "@types/three": "0.187.0",

@@ -79,9 +79,9 @@ npm run dev:https
 ## 其他
 
 - 不需要后端、账号或统计。
-- 装饰用实例化网格和着色器一起动，避免每帧逐个改几百个物体。如果帧率持续偏低，页面会自动把分辨率降下来。
+- 装饰用实例化网格和着色器一起动，避免每帧逐个改几百个物体。手势模型在单独的线程里跑，画面线程只送缩小后的镜头帧。帧时间持续偏高时，页面会降低渲染分辨率、光晕和点缀密度，帧时间恢复后再升回原来的清晰度。
 - 构建：`npm run build`，预览：`npm run preview`。
 - 手势分类测试：`npm test`。
-- 开发时在地址后加 `?debug` 可查看当前推理后端和每帧耗时；加 `?backend=wasm`、`webgl` 或 `cpu` 可强制指定后端。
+- 开发时在地址后加 `?debug` 可查看当前推理后端、推理间隔和画质档位；加 `?backend=wasm`、`webgl` 或 `cpu` 可强制指定后端。
 
 手势里的张掌 / 握拳 / 捏合评分，改编自 MIT 许可的 [hand-gesture-kit](https://github.com/abouchedidxcode/open-source-hands)。许可证全文在 `src/gestures/features.ts`。

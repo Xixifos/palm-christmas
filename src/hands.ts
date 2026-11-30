@@ -1,6 +1,9 @@
 import { GestureEngine, type GestureSnapshot } from './gestures/engine.ts';
 import type { HandInput } from './gestures/types.ts';
+import { fitHandFrame } from './handLimit.ts';
+import type { HostToWorker, WireHand, WorkerToHost } from './handMessages.ts';
 import type { LoadProgress, Tracker } from './handpose.ts';
+import { createInferCadence } from './scene/quality.ts';
 
 const debug = new URLSearchParams(location.search).has('debug');
 const empty: GestureSnapshot = { pose: null, present: false, scores: {} };
@@ -11,6 +14,10 @@ export type HandsInfo = {
   warmMs: number;
   inferMs: number;
   progress: string;
+  /** True when landmarks are computed off the main thread. */
+  worker: boolean;
+  /** Minimum wait before the next inference. 0 while frames are cheap. */
+  intervalMs: number;
 };
 
 function explain(error: unknown): Error {
@@ -38,14 +45,28 @@ function describe(progress: LoadProgress) {
 
 export function createHands() {
   const engine = new GestureEngine();
+  const cadence = createInferCadence();
   let tracker: Tracker | null = null;
+  let worker: Worker | null = null;
+  let usingWorker = false;
   let loading: Promise<void> | null = null;
+  let mainLoading: Promise<void> | null = null;
   let video: HTMLVideoElement | null = null;
   let running = false;
   let busy = false;
   let last = empty;
   let progressText = '正在准备手势识别…';
+  let backendName: string | null = null;
+  let warmMs = 0;
+  let inferMs = 0;
+  let frameId = 0;
+  let frameTimer = 0;
+  let failures = 0;
+  let pendingAspect = 1;
+  let lastSent = 0;
   const listeners = new Set<(text: string) => void>();
+  const scratch = document.createElement('canvas');
+  const scratchCtx = scratch.getContext('2d', { willReadFrequently: false });
 
   function emit(text: string) {
     progressText = text;
@@ -58,18 +79,142 @@ export function createHands() {
     return () => listeners.delete(listener);
   }
 
-  async function load() {
+  function noteBackend(name: string) {
+    backendName = name;
+    // The WebGL runtime builds its own context and stalls the scene context if
+    // they take turns every frame. WASM and CPU do not.
+    cadence.setFloor(name === 'webgl' ? 48 : 0);
+  }
+
+  function applyHands(found: WireHand[], aspect: number) {
+    const hands: HandInput[] = found.map((hand) => ({
+      landmarks: hand.landmarks,
+      world: hand.world,
+      handedness: hand.handedness,
+      aspect,
+    }));
+    last = engine.update(hands, performance.now());
+    if (debug) (window as unknown as { __palmHands?: HandInput[] }).__palmHands = hands;
+  }
+
+  function stopWorker() {
+    window.clearTimeout(frameTimer);
+    worker?.terminate();
+    worker = null;
+    usingWorker = false;
+    busy = false;
+  }
+
+  async function loadMain() {
     if (tracker) return;
+    if (mainLoading) return mainLoading;
+    mainLoading = (async () => {
+      const mod = await import('./handpose.ts');
+      tracker = await mod.loadHandpose((progress) => emit(describe(progress)));
+      noteBackend(tracker.backend);
+      warmMs = tracker.warmMs;
+    })().catch((error: unknown) => {
+      mainLoading = null;
+      throw error;
+    });
+    return mainLoading;
+  }
+
+  function openWorker(backend: string | null) {
+    return new Promise<void>((resolve, reject) => {
+      const next = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
+      worker = next;
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error('手势线程启动超时'));
+      }, 90000);
+      next.onerror = () => {
+        if (settled) {
+          // The model was ready and the thread then died. Move inference back
+          // onto the page so gestures keep working.
+          void fallbackToMain();
+          return;
+        }
+        settled = true;
+        window.clearTimeout(timer);
+        reject(new Error('手势线程启动失败'));
+      };
+      next.onmessage = (event: MessageEvent<WorkerToHost>) => {
+        if (worker !== next) return;
+        const msg = event.data;
+        if (msg.type === 'progress') {
+          emit(describe(msg.progress));
+          return;
+        }
+        if (msg.type === 'ready') {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          usingWorker = true;
+          noteBackend(msg.backend);
+          warmMs = msg.warmMs;
+          resolve();
+          return;
+        }
+        if (msg.type === 'error') {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          reject(new Error(msg.message));
+          return;
+        }
+        if (msg.id !== frameId) return;
+        window.clearTimeout(frameTimer);
+        busy = false;
+        if (msg.type === 'hands') {
+          failures = 0;
+          inferMs = msg.inferMs;
+          applyHands(msg.hands, pendingAspect);
+          return;
+        }
+        noteFrameFailure();
+      };
+      const hello: HostToWorker = { type: 'load', backend };
+      next.postMessage(hello);
+    });
+  }
+
+  async function fallbackToMain() {
+    if (tracker) {
+      stopWorker();
+      return;
+    }
+    stopWorker();
+    try {
+      await loadMain();
+    } catch {
+      // The original load() error path already covers a failed startup.
+    }
+  }
+
+  function noteFrameFailure() {
+    failures += 1;
+    if (failures >= 3 && usingWorker) void fallbackToMain();
+  }
+
+  async function load() {
+    if (tracker || usingWorker) return;
     if (loading) return loading;
     loading = (async () => {
       emit('正在下载识别程序…');
-      let mod: typeof import('./handpose.ts');
-      try {
-        mod = await import('./handpose.ts');
-      } catch {
-        throw new Error('识别程序下载失败，请检查网络后刷新。');
+      const backend = new URLSearchParams(location.search).get('backend');
+      if (typeof Worker !== 'undefined' && typeof createImageBitmap === 'function') {
+        try {
+          await openWorker(backend);
+          emit('手势识别已就绪');
+          return;
+        } catch {
+          stopWorker();
+        }
       }
-      tracker = await mod.loadHandpose((progress) => emit(describe(progress)));
+      await loadMain();
       emit('手势识别已就绪');
     })().catch((error: unknown) => {
       loading = null;
@@ -122,13 +267,16 @@ export function createHands() {
   }
 
   async function requestCamera() {
+    // The landmark net never sees more than HAND_MAX_SIDE. A 720p capture only
+    // costs the camera extra decode work.
     const attempts: MediaStreamConstraints[] = [
       {
         audio: false,
         video: {
           facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          frameRate: { ideal: 30, max: 30 },
         },
       },
       { audio: false, video: { facingMode: 'user' } },
@@ -148,41 +296,93 @@ export function createHands() {
     throw explain(lastError);
   }
 
-  function detect(_now: number): GestureSnapshot {
-    if (!running || !tracker || !video || video.readyState < 2) return last;
-    if (!busy) {
-      busy = true;
-      const el = video;
-      const aspect = el.videoWidth / Math.max(1, el.videoHeight);
-      tracker
-        .estimate(el)
-        .then((found) => {
-          const hands: HandInput[] = found.map((hand) => ({
-            landmarks: hand.landmarks,
-            world: hand.world,
-            handedness: hand.handedness,
-            aspect,
-          }));
-          last = engine.update(hands, performance.now());
-          if (debug) (window as unknown as { __palmHands?: HandInput[] }).__palmHands = hands;
-        })
-        .catch(() => {})
-        .finally(() => {
-          busy = false;
-        });
+  async function captureBitmap(el: HTMLVideoElement, width: number, height: number) {
+    try {
+      return await createImageBitmap(el, {
+        resizeWidth: width,
+        resizeHeight: height,
+        resizeQuality: 'low',
+      });
+    } catch {
+      if (!scratchCtx) throw new Error('无法读取镜头画面');
+      if (scratch.width !== width || scratch.height !== height) {
+        scratch.width = width;
+        scratch.height = height;
+      }
+      scratchCtx.drawImage(el, 0, 0, width, height);
+      return createImageBitmap(scratch);
     }
+  }
+
+  async function sendFrame(el: HTMLVideoElement, id: number) {
+    const { width, height } = fitHandFrame(el.videoWidth, el.videoHeight);
+    const bitmap = await captureBitmap(el, width, height);
+    if (!worker || id !== frameId) {
+      bitmap.close();
+      if (id === frameId) busy = false;
+      return;
+    }
+    const message: HostToWorker = { type: 'frame', id, bitmap, width: bitmap.width, height: bitmap.height };
+    worker.postMessage(message, [bitmap]);
+    window.clearTimeout(frameTimer);
+    frameTimer = window.setTimeout(() => {
+      if (id !== frameId || !busy) return;
+      busy = false;
+      noteFrameFailure();
+    }, 4000);
+  }
+
+  function noteFrame(frameMs: number) {
+    cadence.noteFrame(frameMs);
+  }
+
+  function detect(now: number): GestureSnapshot {
+    if (!running || !video || video.readyState < 2) return last;
+    if (!usingWorker && !tracker) return last;
+    if (busy || now - lastSent < cadence.intervalMs) return last;
+    busy = true;
+    lastSent = now;
+    const id = ++frameId;
+    const el = video;
+    pendingAspect = el.videoWidth / Math.max(1, el.videoHeight);
+    if (usingWorker && worker) {
+      void sendFrame(el, id).catch(() => {
+        if (id !== frameId) return;
+        busy = false;
+        noteFrameFailure();
+      });
+      return last;
+    }
+    const active = tracker;
+    if (!active) {
+      busy = false;
+      return last;
+    }
+    active
+      .estimate(el)
+      .then((found) => {
+        if (id !== frameId) return;
+        inferMs = active.inferMs;
+        applyHands(found, pendingAspect);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (id === frameId) busy = false;
+      });
     return last;
   }
 
   function info(): HandsInfo {
     return {
-      ready: !!tracker,
-      backend: tracker?.backend ?? null,
-      warmMs: tracker?.warmMs ?? 0,
-      inferMs: tracker?.inferMs ?? 0,
+      ready: usingWorker || !!tracker,
+      backend: backendName ?? tracker?.backend ?? null,
+      warmMs: warmMs || tracker?.warmMs || 0,
+      inferMs: usingWorker ? inferMs : tracker?.inferMs ?? inferMs,
       progress: progressText,
+      worker: usingWorker,
+      intervalMs: cadence.intervalMs,
     };
   }
 
-  return { load, start, detect, onProgress, info };
+  return { load, start, detect, noteFrame, onProgress, info };
 }

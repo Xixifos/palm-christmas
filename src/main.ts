@@ -145,19 +145,27 @@ if (demo === 'vortex' || demo === 'tree' || demo === 'pinch' || demo === 'photo'
 
 let last = performance.now();
 requestAnimationFrame(function frame(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const raw = now - last;
+  const dt = Math.min(0.05, raw / 1000);
   last = now;
-  if (cameraOn && experienceStarted && !modalOpen()) {
-    const snap = hands.detect(now);
-    if (debug) {
-      const scores = snap.scores;
-      const info = hands.info();
-      debugEl.textContent = `pose ${snap.pose ?? '—'} present ${snap.present}\nopen ${num(scores.open)} fist ${num(scores.fist)} pinch ${num(scores.pinch)}\n${info.backend ?? '—'} warm ${Math.round(info.warmMs)}ms infer ${Math.round(info.inferMs)}ms`;
-    }
-    if (snap.present) applyPose(snap.pose, 'cam');
-    else if (source === 'cam') applyPose(null, 'cam');
-  }
+  // Resize before drawing, then submit the frame before starting inference,
+  // so a main-thread fallback cannot delay the frame it is competing with.
+  scene.observe(raw);
   scene.tick(dt);
+  if (cameraOn && experienceStarted) {
+    hands.noteFrame(raw);
+    if (!modalOpen()) {
+      const snap = hands.detect(now);
+      if (debug) {
+        const scores = snap.scores;
+        const info = hands.info();
+        const perf = scene.stats();
+        debugEl.textContent = `pose ${snap.pose ?? '—'} present ${snap.present}\nopen ${num(scores.open)} fist ${num(scores.fist)} pinch ${num(scores.pinch)}\n${info.backend ?? '—'} ${info.worker ? 'worker' : 'main'} warm ${Math.round(info.warmMs)}ms infer ${Math.round(info.inferMs)}ms every ${Math.round(info.intervalMs)}ms\ntier ${perf.tier} scale ${perf.renderScale.toFixed(2)} bloom ${perf.bloom ? 'on' : 'off'} points ${Math.round(perf.particles * 100)}%`;
+      }
+      if (snap.present) applyPose(snap.pose, 'cam');
+      else if (source === 'cam') applyPose(null, 'cam');
+    }
+  }
   requestAnimationFrame(frame);
 });
 

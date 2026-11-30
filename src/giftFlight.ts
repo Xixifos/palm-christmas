@@ -103,8 +103,8 @@ export function createGiftFlight(reveal: HTMLElement, card: HTMLElement) {
     const cardW = card.offsetWidth || rect.width;
     const cx = window.innerWidth / 2;
     const cy = window.innerHeight / 2;
-    // The window is ~67% of the card and the box art ~70% of the window.
-    const s0 = Math.min(0.3, Math.max(0.05, (start.size * 1.2) / (cardW * 0.67 * 0.7)));
+    // The window is ~83% of the card and the box art ~70% of the window.
+    const s0 = Math.min(0.3, Math.max(0.05, (start.size * 1.2) / (cardW * 0.83 * 0.7)));
     const dx0 = start.x - cx;
     const dy0 = start.y - cy;
     // Control point: lifted above both ends and pushed outward, so it arcs.

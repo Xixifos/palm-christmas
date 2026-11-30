@@ -64,6 +64,7 @@ import {
   starVertex,
   swirlUniforms,
 } from './shaders.ts';
+import { createQualityLadder } from './quality.ts';
 import { envCanvas, groundTexture, mountainTexture, softCircleTexture, wrapTexture } from './textures.ts';
 
 export type TreeMode = 'tree' | 'vortex';
@@ -231,7 +232,13 @@ function chooseRatio() {
 export function createScene(host: HTMLElement) {
   const packed = Math.min(window.innerWidth, window.innerHeight) >= 760;
   const rng = mulberry32(20261225);
-  const renderer = new WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance' });
+  const renderer = new WebGLRenderer({
+    antialias: false,
+    alpha: false,
+    depth: true,
+    stencil: false,
+    powerPreference: 'high-performance',
+  });
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.92;
@@ -256,10 +263,11 @@ export function createScene(host: HTMLElement) {
   let assemble = 1;
   let gather = 0;
   let time = 0;
-  let pixelRatio = chooseRatio();
-  let warmup = 0;
-  let slowFrames = 0;
-  let tuned = false;
+  // Sprite size at render scale 1. The old pixel-ratio cap lived here; the scene
+  // buffer itself was never multiplied by it (the composer stayed at ratio 1).
+  const pointBase = chooseRatio();
+  const ladder = createQualityLadder();
+  let renderScale = 1;
 
   const sky = new Mesh(
     new SphereGeometry(46, 28, 18),
@@ -336,7 +344,7 @@ export function createScene(host: HTMLElement) {
       transparent: true,
       depthWrite: false,
       blending: AdditiveBlending,
-      uniforms: { uTime: swirlUniforms.uTime, uPixel: { value: pixelRatio } },
+      uniforms: { uTime: swirlUniforms.uTime, uPixel: { value: pointBase } },
       vertexShader: starVertex,
       fragmentShader: starFragment,
     }),
@@ -604,7 +612,7 @@ export function createScene(host: HTMLElement) {
     uTime: swirlUniforms.uTime,
     uAssemble: swirlUniforms.uAssemble,
     uGather: swirlUniforms.uGather,
-    uPixel: { value: pixelRatio },
+    uPixel: { value: pointBase },
   };
   const lights = new Points(
     lightGeo,
@@ -639,7 +647,7 @@ export function createScene(host: HTMLElement) {
   snowGeo.setAttribute('aSpeed', new BufferAttribute(snowSpeed, 1));
   snowGeo.setAttribute('aSize', new BufferAttribute(snowSize, 1));
   snowGeo.setAttribute('aPhase', new BufferAttribute(snowPhase, 1));
-  const snowUniforms = { uTime: swirlUniforms.uTime, uPixel: { value: pixelRatio } };
+  const snowUniforms = { uTime: swirlUniforms.uTime, uPixel: { value: pointBase } };
   const snow = new Points(
     snowGeo,
     new ShaderMaterial({
@@ -657,7 +665,8 @@ export function createScene(host: HTMLElement) {
 
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new Vector2(1, 1), packed ? 0.28 : 0.2, 0.36, 0.86);
+  const baseBloom = packed ? 0.28 : 0.2;
+  const bloom = new UnrealBloomPass(new Vector2(1, 1), baseBloom, 0.36, 0.86);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
@@ -749,14 +758,54 @@ export function createScene(host: HTMLElement) {
     baseY = portrait ? 0.02 : 0.34;
     camera.aspect = width / Math.max(1, height);
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(pixelRatio);
+    const profile = ladder.profile();
+    const longSide = Math.max(width, height, 1);
+    // On a small viewport, half scale would be a postage stamp. Large viewports can shrink.
+    renderScale = Math.max(profile.renderScale, Math.min(1, 480 / longSide));
+    renderer.setPixelRatio(renderScale);
     renderer.setSize(width, height, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
+    // setPixelRatio stores the ratio; setSize applies it to this CSS size.
+    // The constructor captured ratio 1, so skipping setPixelRatio left the
+    // scene and bloom buffers stuck at CSS pixels while the canvas grew.
+    composer.setPixelRatio(renderScale);
     composer.setSize(width, height);
-    lightUniforms.uPixel.value = pixelRatio;
-    snowUniforms.uPixel.value = pixelRatio;
-    (starField.material as ShaderMaterial).uniforms.uPixel.value = pixelRatio;
+    const bloomScale = profile.bloomScale;
+    if (bloomScale > 0 && bloomScale < 1) {
+      bloom.setSize(
+        Math.max(2, Math.round(width * renderScale * bloomScale)),
+        Math.max(2, Math.round(height * renderScale * bloomScale)),
+      );
+    }
+    const sprite = pointBase * renderScale;
+    lightUniforms.uPixel.value = sprite;
+    snowUniforms.uPixel.value = sprite;
+    (starField.material as ShaderMaterial).uniforms.uPixel.value = sprite;
+  }
+
+  function applyTier() {
+    const profile = ladder.profile();
+    bloom.strength = baseBloom * profile.bloomGain;
+    bloom.enabled = profile.bloomScale > 0;
+    lights.geometry.setDrawRange(0, Math.max(1, Math.round(lightCount * profile.particleScale)));
+    snow.geometry.setDrawRange(0, Math.max(1, Math.round(snowCount * profile.particleScale)));
+    stars.setDrawRange(0, Math.max(1, Math.round(starCount * profile.particleScale)));
+    resize(window.innerWidth, window.innerHeight);
+  }
+
+  function observe(frameMs: number) {
+    if (ladder.observe(frameMs)) applyTier();
+  }
+
+  function stats() {
+    const profile = ladder.profile();
+    return {
+      tier: profile.tier,
+      renderScale,
+      bloom: bloom.enabled,
+      particles: profile.particleScale,
+    };
   }
 
   function damp(current: number, target: number, lambda: number, dt: number) {
@@ -765,7 +814,6 @@ export function createScene(host: HTMLElement) {
 
   function tick(dt: number) {
     time += dt;
-    warmup += dt;
     if (mode === 'vortex') {
       gather = damp(gather, 0, 6.5, dt);
       assemble = damp(assemble, 0, 2.15, dt);
@@ -792,16 +840,6 @@ export function createScene(host: HTMLElement) {
     camera.position.set(Math.sin(time * 0.15) * 0.28, baseY + Math.sin(time * 0.11) * 0.05, baseZ);
     camera.lookAt(0, 0.18, 0);
     composer.render();
-    if (!tuned && warmup > 2.2) {
-      if (dt > 0.034) slowFrames += 1;
-      else slowFrames = Math.max(0, slowFrames - 1);
-      if (slowFrames > 45 && pixelRatio > 1) {
-        pixelRatio = 1;
-        bloom.strength *= 0.7;
-        tuned = true;
-        resize(window.innerWidth, window.innerHeight);
-      }
-    }
   }
 
   resize(window.innerWidth, window.innerHeight);
@@ -810,6 +848,8 @@ export function createScene(host: HTMLElement) {
     canvas: renderer.domElement,
     resize,
     tick,
+    observe,
+    stats,
     getMode: () => mode,
     liftGift,
     landGift,
