@@ -9,6 +9,7 @@ import {
   type HandDetector,
 } from '@tensorflow-models/hand-pose-detection';
 import { fitHandFrame } from './handLimit.ts';
+import { INIT_STEPS } from './loadProgress.ts';
 
 export type Landmark = { x: number; y: number; z: number };
 export type DetectedHand = {
@@ -215,9 +216,9 @@ export async function loadHandpose(
   for (const backend of order) {
     let detector: HandDetector | null = null;
     try {
-      onProgress({ stage: 'init', backend, step: '启动计算后端' });
+      onProgress({ stage: 'init', backend, step: INIT_STEPS.backend });
       await timeout(useBackend(backend), 45000, `${backend} 后端启动超时`);
-      onProgress({ stage: 'init', backend, step: '载入模型' });
+      onProgress({ stage: 'init', backend, step: INIT_STEPS.model });
       detector = await timeout(
         createDetector(SupportedModels.MediaPipeHands, {
           runtime: 'tfjs',
@@ -229,7 +230,7 @@ export async function loadHandpose(
         30000,
         `${backend} 载入模型超时`,
       );
-      onProgress({ stage: 'init', backend, step: '预热' });
+      onProgress({ stage: 'init', backend, step: INIT_STEPS.warm });
       const started = performance.now();
       await timeout(
         detector.estimateHands(warmCanvas as HTMLCanvasElement, { staticImageMode: true }),

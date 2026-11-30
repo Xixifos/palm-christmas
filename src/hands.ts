@@ -3,6 +3,12 @@ import type { HandInput } from './gestures/types.ts';
 import { fitHandFrame } from './handLimit.ts';
 import type { HostToWorker, WireHand, WorkerToHost } from './handMessages.ts';
 import type { LoadProgress, Tracker } from './handpose.ts';
+import {
+  advanceLoadRatio,
+  downloadWelcome,
+  stageRatio,
+  type RecognitionPhase,
+} from './loadProgress.ts';
 import { createInferCadence } from './scene/quality.ts';
 
 const debug = new URLSearchParams(location.search).has('debug');
@@ -10,6 +16,12 @@ const empty: GestureSnapshot = { pose: null, present: false, scores: {} };
 
 export type HandsInfo = {
   ready: boolean;
+  /** loading until warmup finishes, ready after that, error if startup failed. */
+  phase: RecognitionPhase;
+  /** 0–1. Reaches 1 only after the detector has warmed up. */
+  progressRatio: number;
+  /** Welcome-sheet copy. The overall percent lives on the bar, not in this string. */
+  welcome: string;
   backend: string | null;
   warmMs: number;
   inferMs: number;
@@ -56,6 +68,9 @@ export function createHands() {
   let busy = false;
   let last = empty;
   let progressText = '正在准备手势识别…';
+  let welcomeText = '正在准备手势识别…';
+  let progressRatio = 0;
+  let phase: RecognitionPhase = 'loading';
   let backendName: string | null = null;
   let warmMs = 0;
   let inferMs = 0;
@@ -64,18 +79,41 @@ export function createHands() {
   let failures = 0;
   let pendingAspect = 1;
   let lastSent = 0;
-  const listeners = new Set<(text: string) => void>();
+  const listeners = new Set<(text: string, ratio: number) => void>();
   const scratch = document.createElement('canvas');
   const scratchCtx = scratch.getContext('2d', { willReadFrequently: false });
 
-  function emit(text: string) {
-    progressText = text;
-    for (const listener of listeners) listener(text);
+  function notify() {
+    for (const listener of listeners) listener(progressText, progressRatio);
   }
 
-  function onProgress(listener: (text: string) => void) {
+  function emit(text: string, ratio?: number, welcome?: string) {
+    progressText = text;
+    if (welcome !== undefined) welcomeText = welcome;
+    if (ratio !== undefined && phase !== 'ready') {
+      progressRatio = advanceLoadRatio(progressRatio, ratio);
+    }
+    notify();
+  }
+
+  function emitReady() {
+    phase = 'ready';
+    progressText = '手势识别已就绪';
+    welcomeText = '手势识别已就绪';
+    progressRatio = advanceLoadRatio(progressRatio, 1, true);
+    notify();
+  }
+
+  function publish(progress: LoadProgress) {
+    const welcome = progress.stage === 'download'
+      ? downloadWelcome(progress.loaded, progress.total)
+      : describe(progress);
+    emit(describe(progress), stageRatio(progress), welcome);
+  }
+
+  function onProgress(listener: (text: string, ratio: number) => void) {
     listeners.add(listener);
-    listener(progressText);
+    listener(progressText, progressRatio);
     return () => listeners.delete(listener);
   }
 
@@ -110,7 +148,7 @@ export function createHands() {
     if (mainLoading) return mainLoading;
     mainLoading = (async () => {
       const mod = await import('./handpose.ts');
-      tracker = await mod.loadHandpose((progress) => emit(describe(progress)));
+      tracker = await mod.loadHandpose((progress) => publish(progress));
       noteBackend(tracker.backend);
       warmMs = tracker.warmMs;
     })().catch((error: unknown) => {
@@ -145,7 +183,7 @@ export function createHands() {
         if (worker !== next) return;
         const msg = event.data;
         if (msg.type === 'progress') {
-          emit(describe(msg.progress));
+          publish(msg.progress);
           return;
         }
         if (msg.type === 'ready') {
@@ -202,27 +240,31 @@ export function createHands() {
   async function load() {
     if (tracker || usingWorker) return;
     if (loading) return loading;
+    phase = 'loading';
+    progressRatio = 0;
     loading = (async () => {
-      emit('正在下载识别程序…');
+      const scriptRatio = stageRatio({ stage: 'script' });
+      emit('正在下载识别程序…', scriptRatio, '正在下载识别程序…');
       const backend = new URLSearchParams(location.search).get('backend');
       if (typeof Worker !== 'undefined' && typeof createImageBitmap === 'function') {
         try {
           await openWorker(backend);
-          emit('手势识别已就绪');
+          emitReady();
           return;
         } catch {
           stopWorker();
         }
       }
       await loadMain();
-      emit('手势识别已就绪');
+      emitReady();
     })().catch((error: unknown) => {
       loading = null;
+      phase = 'error';
       const message =
         error instanceof Error && error.message
           ? `手势模型没加载成功：${error.message}`
           : '手势模型没加载成功，请刷新后再试。';
-      emit(message);
+      emit(message, undefined, message);
       throw new Error(message);
     });
     return loading;
@@ -375,6 +417,9 @@ export function createHands() {
   function info(): HandsInfo {
     return {
       ready: usingWorker || !!tracker,
+      phase,
+      progressRatio,
+      welcome: welcomeText,
       backend: backendName ?? tracker?.backend ?? null,
       warmMs: warmMs || tracker?.warmMs || 0,
       inferMs: usingWorker ? inferMs : tracker?.inferMs ?? inferMs,
