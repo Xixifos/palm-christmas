@@ -2,7 +2,7 @@
 
 用电脑或手机的前置摄像头做手势，就能把一堆礼盒、彩球和星星收成一棵圣诞树，再把它们散进夜空里的旋涡。
 
-线上体验：[christmas.xiyannan.work](https://christmas.xiyannan.work) · [christmas.xixifos.online](https://christmas.xixifos.online)
+线上体验：[christmas.xixifos.online](https://christmas.xixifos.online)
 
 ![欢迎页](docs/welcome.png)
 
