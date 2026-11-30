@@ -71,7 +71,6 @@
 
     <header>
       <h1>Merry Christmas</h1>
-      <p id="status" class="status" aria-live="polite">掌心点亮一棵礼物树</p>
     </header>
 
     <section id="welcome">
@@ -94,16 +93,38 @@
     </section>
 
     <footer id="hud" hidden>
-      <p id="pinch-mode" class="badge">捏合时：礼物盒</p>
-      <div class="gestures" aria-hidden="true">
-        <span>握拳成树</span>
-        <span>张掌旋涡</span>
-        <span>捏合揭晓</span>
-      </div>
-      <div class="actions">
-        <button id="replace-btn" type="button">上传照片</button>
-        <button id="clear-btn" type="button" hidden>改回礼物</button>
-        <button id="preview-btn" type="button" aria-pressed="false">镜头预览</button>
+      <button
+        id="hud-toggle"
+        class="hud-toggle"
+        type="button"
+        aria-expanded="true"
+        aria-controls="hud-panel"
+        aria-label="收起操作栏"
+      >
+        <svg class="hud-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
+            d="M3 6.2 8 10.8 13 6.2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span id="hud-toggle-text">收起</span>
+      </button>
+      <div id="hud-panel">
+        <p id="status" class="status" aria-live="polite">掌心点亮一棵礼物树</p>
+        <div class="gestures" aria-hidden="true">
+          <span>握拳成树</span>
+          <span>张掌旋涡</span>
+          <span>捏合揭晓</span>
+        </div>
+        <div class="actions">
+          <button id="replace-btn" type="button">上传照片</button>
+          <button id="clear-btn" type="button" hidden>改回礼物</button>
+          <button id="preview-btn" type="button" aria-pressed="false">镜头预览</button>
+        </div>
       </div>
     </footer>
 
