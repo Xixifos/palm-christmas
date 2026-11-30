@@ -79,6 +79,25 @@
         <p>
           握拳，礼物收回成一棵静止的树。张掌，它们顺着旋涡一直转。捏合，方框里揭晓一张正方形照片；没上传的话，就变出一份包装好的礼物。
         </p>
+        <div id="boot" class="boot" data-state="loading">
+          <div class="boot-row">
+            <p id="boot-label" class="boot-label">正在准备手势识别…</p>
+            <span id="boot-pct" class="boot-pct">0%</span>
+          </div>
+          <div
+            id="boot-track"
+            class="boot-track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            aria-valuetext="正在准备手势识别"
+            aria-label="手势识别加载进度"
+          >
+            <div id="boot-fill" class="boot-fill"></div>
+          </div>
+          <p id="boot-hold" class="boot-hold" aria-live="polite"></p>
+        </div>
         <div class="sheet-actions">
           <button id="start-btn" class="primary" type="button">直接开始</button>
           <button id="pick-btn" type="button">选择照片</button>

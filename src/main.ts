@@ -1,6 +1,7 @@
 import './style.css';
 import { createScene } from './scene/createScene.ts';
 import { createHands } from './hands.ts';
+import { decideEntry } from './loadProgress.ts';
 import { SquareCrop, readImageFile } from './photo.ts';
 import { createGiftFlight } from './giftFlight.ts';
 import type { PoseId } from './gestures/types.ts';
@@ -31,6 +32,12 @@ const hudPanel = byId<HTMLElement>('hud-panel');
 const hudToggle = byId<HTMLButtonElement>('hud-toggle');
 const hudToggleText = byId<HTMLElement>('hud-toggle-text');
 const insecure = byId<HTMLElement>('insecure');
+const boot = byId<HTMLElement>('boot');
+const bootTrack = byId<HTMLElement>('boot-track');
+const bootFill = byId<HTMLElement>('boot-fill');
+const bootLabel = byId<HTMLElement>('boot-label');
+const bootPct = byId<HTMLElement>('boot-pct');
+const bootHold = byId<HTMLElement>('boot-hold');
 
 const scene = createScene(stage);
 const flight = createGiftFlight(reveal, reveal.querySelector<HTMLElement>('.reveal-card')!);
@@ -41,6 +48,9 @@ if (debug) debugEl.hidden = false;
 if (!window.isSecureContext) insecure.hidden = false;
 
 let experienceStarted = false;
+let entryRequested = false;
+/** They tapped start before the detector was ready. Stay on the welcome sheet. */
+let promptStart = false;
 let cameraOn = false;
 let hasPhoto = false;
 let shown: PoseId | null = null;
@@ -61,16 +71,18 @@ bgm.volume = BGM_VOLUME;
 let bgmStarted = false;
 
 hands.onProgress((text) => {
+  paintBoot();
   if (cameraOn && experienceStarted && !hands.info().ready) setStatus(text);
 });
 
-// Start downloading the model while the welcome screen is up.
+// Start the hand-pose stack while the welcome sheet is up. The bar tracks
+// this load; camera permission stays on the tap that actually enters.
 void hands.load().catch((error: unknown) => {
   toast(error instanceof Error ? error.message : '手势模型没加载成功', true);
 });
 
 startBtn.addEventListener('click', () => {
-  void startExperience();
+  requestEnter();
 });
 hudToggle.addEventListener('click', () => {
   setHudCollapsed(hudToggle.getAttribute('aria-expanded') === 'true');
@@ -238,7 +250,7 @@ function confirmCrop() {
   const begin = !experienceStarted;
   usePhoto(snap);
   closeCropper(true);
-  if (begin) void startExperience();
+  if (begin) requestEnter();
 }
 
 function closeCropper(confirmed: boolean) {
@@ -307,6 +319,49 @@ function modalOpen() {
 
 function setStatus(text: string) {
   statusEl.textContent = text;
+}
+
+function requestEnter() {
+  const decision = decideEntry(hands.info());
+  if (decision === 'enter') {
+    if (entryRequested) return;
+    entryRequested = true;
+    promptStart = false;
+    paintBoot();
+    void startExperience();
+    return;
+  }
+  // The tap is too early. Keep the welcome sheet up and do not start music or the camera.
+  promptStart = true;
+  welcome.hidden = false;
+  if (decision === 'retry') {
+    void hands.load().catch((error: unknown) => {
+      toast(error instanceof Error ? error.message : '手势模型没加载成功', true);
+    });
+  }
+  paintBoot();
+}
+
+function paintBoot() {
+  const info = hands.info();
+  const ratio = info.ready ? 1 : Math.min(info.progressRatio, 0.97);
+  const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+  bootFill.style.width = `${pct}%`;
+  bootPct.textContent = `${pct}%`;
+  const state = info.phase === 'error' ? 'error' : info.ready ? 'ready' : promptStart ? 'waiting' : 'loading';
+  boot.dataset.state = state;
+  bootTrack.setAttribute('aria-valuenow', String(pct));
+  bootTrack.setAttribute('aria-valuetext', `${info.welcome} ${pct}%`);
+  bootLabel.textContent = info.welcome;
+  welcome.setAttribute('aria-busy', info.ready ? 'false' : 'true');
+  if (!promptStart) {
+    bootHold.textContent = '';
+    return;
+  }
+  if (info.phase === 'error') bootHold.textContent = '还不能开始。再点一次会重新加载。';
+  else if (info.ready) bootHold.textContent = '好了。再点一次「直接开始」就进入。';
+  else if (hasPhoto) bootHold.textContent = '识别还没好，先留在这里。照片只留在本机，好了之后再点一次「直接开始」。';
+  else bootHold.textContent = '识别还没好，先留在这里。好了之后再点一次「直接开始」。';
 }
 
 function readHudCollapsed() {
