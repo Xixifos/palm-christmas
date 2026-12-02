@@ -1,0 +1,63 @@
+# Suggested Caddy v2 site block for the Vite build (the `dist/` directory).
+# Point `root` at that directory on the Hong Kong host. This file is not applied
+# by the app; copy the block into the server's Caddyfile.
+#
+# `encode`'s `match` replaces Caddy's default content-type list, so the defaults
+# are repeated here and `application/octet-stream*` is added. The hand-pose
+# weight shards are `*.bin` and file_server sends them as application/octet-stream,
+# which the default list does not compress. `model.json` (application/json) and
+# the wasm (application/wasm) are already in that default list.
+
+christmas.xixifos.online {
+	root * /var/www/palm-christmas
+
+	encode zstd gzip {
+		match {
+			header Content-Type application/atom+xml*
+			header Content-Type application/eot*
+			header Content-Type application/font*
+			header Content-Type application/geo+json*
+			header Content-Type application/graphql+json*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type application/ld+json*
+			header Content-Type application/manifest+json*
+			header Content-Type application/octet-stream*
+			header Content-Type application/opentype*
+			header Content-Type application/otf*
+			header Content-Type application/rss+xml*
+			header Content-Type application/truetype*
+			header Content-Type application/ttf*
+			header Content-Type application/vnd.api+json*
+			header Content-Type application/vnd.ms-fontobject*
+			header Content-Type application/wasm*
+			header Content-Type application/x-httpd-cgi*
+			header Content-Type application/x-javascript*
+			header Content-Type application/x-opentype*
+			header Content-Type application/x-otf*
+			header Content-Type application/x-perl*
+			header Content-Type application/x-protobuf*
+			header Content-Type application/x-ttf*
+			header Content-Type application/xhtml+xml*
+			header Content-Type application/xml*
+			header Content-Type font/*
+			header Content-Type image/svg+xml*
+			header Content-Type image/vnd.microsoft.icon*
+			header Content-Type image/x-icon*
+			header Content-Type multipart/bag*
+			header Content-Type multipart/mixed*
+			header Content-Type text/*
+		}
+	}
+
+	@immutable path /assets/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+	@week path /handpose/* /bgm.mp3
+	header @week Cache-Control "public, max-age=604800"
+
+	@html path / *.html
+	header @html Cache-Control "no-cache"
+
+	file_server
+}
