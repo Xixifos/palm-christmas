@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/copy-mediapipe.mjs",
+    "postinstall": "node scripts/copy-tfjs-wasm.mjs",
     "dev": "vite --host --port 47321 --strictPort",
     "dev:https": "vite --host --port 47321 --strictPort --mode https",
     "build": "tsc && vite build",
@@ -17,8 +17,6 @@
     "vite": "^7.1.0"
   },
   "dependencies": {
-    "@mediapipe/hands": "^0.4.1675469240",
-    "@mediapipe/tasks-vision": "^1.2.3",
     "@tensorflow-models/hand-pose-detection": "^2.0.1",
     "@tensorflow/tfjs-backend-cpu": "^4.22.0",
     "@tensorflow/tfjs-backend-wasm": "^4.22.0",

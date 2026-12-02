@@ -64,9 +64,11 @@ let lastY = 0;
 const HUD_COLLAPSED_KEY = 'palm-christmas-hud-collapsed';
 // The export peaks near -3 dB, so a linear gain around a third stays under the scene.
 const BGM_VOLUME = 0.35;
-const bgm = new Audio(`${import.meta.env.BASE_URL}bgm.mp3`);
+const BGM_URL = `${import.meta.env.BASE_URL}bgm.mp3`;
+// No src yet: preload "none" keeps the 3.8 MB file off the wire until 直接开始.
+const bgm = new Audio();
 bgm.loop = true;
-bgm.preload = 'auto';
+bgm.preload = 'none';
 bgm.volume = BGM_VOLUME;
 let bgmStarted = false;
 
@@ -385,14 +387,39 @@ function setHudCollapsed(collapsed: boolean) {
   }
 }
 
-function enableBgm() {
-  // Call play() inside the tap that entered the experience. Do not await it.
-  void bgm.play().then(() => {
-    bgmStarted = true;
-    if (document.hidden) bgm.pause();
-  }).catch(() => {
-    // Playback can still be blocked. Camera and gesture startup do not wait on it.
+function markBgmStarted() {
+  bgmStarted = true;
+  if (document.hidden) bgm.pause();
+}
+
+function playBgm() {
+  const pending = bgm.play();
+  if (pending === undefined) {
+    markBgmStarted();
+    return;
+  }
+  void pending.then(markBgmStarted).catch(() => {
+    // Still buffering, or the new src was not ready for this play() call.
+    // Start once the browser can decode, and never surface a rejection.
+    if (bgmStarted || document.hidden || !bgm.src) return;
+    const retry = () => {
+      void bgm.play().then(markBgmStarted).catch(() => {});
+    };
+    if (bgm.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) retry();
+    else bgm.addEventListener('canplay', retry, { once: true });
   });
+}
+
+function enableBgm() {
+  // Assign src and play in this tap. iOS only allows playback from the gesture,
+  // and the file must not start downloading beside the hand-pose models.
+  // preload stays "none" until here; switching it on makes the download begin
+  // even while play() is still waiting for the first bytes.
+  if (!bgm.getAttribute('src')) {
+    bgm.preload = 'auto';
+    bgm.src = BGM_URL;
+  }
+  playBgm();
 }
 
 function toast(message: string, sticky = false) {

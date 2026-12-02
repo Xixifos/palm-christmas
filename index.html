@@ -6,12 +6,16 @@
     <meta name="theme-color" content="#07101c" />
     <title>Merry Christmas</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Great+Vibes&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@400;500;700&display=swap"
-      rel="stylesheet"
-    />
+    <!--
+      The hand worker fetches these with fetch() defaults: mode "cors",
+      credentials "same-origin". An anonymous crossorigin preload uses that
+      same pair, so the worker reuses this response instead of downloading again.
+    -->
+    <link rel="preload" href="/handpose/detector/model.json" as="fetch" crossorigin />
+    <link rel="preload" href="/handpose/detector/group1-shard1of1.bin" as="fetch" crossorigin />
+    <link rel="preload" href="/handpose/landmark/model.json" as="fetch" crossorigin />
+    <link rel="preload" href="/handpose/landmark/group1-shard1of1.bin" as="fetch" crossorigin />
+    <link rel="preload" href="/handpose/wasm/tfjs-backend-wasm-simd.wasm" as="fetch" crossorigin />
   </head>
   <body>
     <svg class="sprite-defs" aria-hidden="true">
